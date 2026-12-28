@@ -393,3 +393,59 @@ def test_placeholder_consistency():
     assert mary_placeholder in result4
     assert email_placeholder in result1
     assert email_placeholder in result3
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_analyzer_only_loads_requested_language(language, monkeypatch):
+    """Regression test for #337 (residual case).
+
+    ``scan()`` only ever analyzes ``self._language``, so the analyzer must
+    be built for that language alone. Previously ``language="zh"`` also
+    loaded English (``list(set(["en", language]))``), which downloads and
+    loads ``en_core_web_sm`` even in a Chinese-only deployment.
+    """
+    import llm_guard.input_scanners.anonymize as anonymize_module
+
+    captured = {}
+
+    def fake_get_analyzer(**kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(anonymize_module, "get_analyzer", fake_get_analyzer)
+    monkeypatch.setattr(
+        anonymize_module, "get_transformers_recognizer", lambda **kwargs: object()
+    )
+
+    Anonymize(Vault(), language=language)
+
+    assert captured["supported_languages"] == [language]
+
+
+def test_reuse_credit_card_without_source_language_recognizer():
+    """The zh CREDIT_CARD pattern reuses the English recognizer.
+
+    With a zh-only analyzer the English recognizer may not be registered,
+    so ``_add_recognizers`` must construct it for zh instead of raising
+    ``IndexError`` on an empty registry lookup.
+    """
+    from presidio_analyzer import RecognizerRegistry
+
+    from llm_guard.input_scanners.anonymize_helpers.analyzer import _add_recognizers
+    from llm_guard.input_scanners.anonymize_helpers.regex_patterns import (
+        get_regex_patterns,
+    )
+
+    registry = RecognizerRegistry(supported_languages=["zh"])
+    registry = _add_recognizers(
+        registry,
+        regex_groups=get_regex_patterns(),
+        custom_names=[],
+        supported_languages=["zh"],
+    )
+
+    credit_card_recognizers = registry.get_recognizers(
+        language="zh", entities=["CREDIT_CARD"]
+    )
+    assert len(credit_card_recognizers) == 1
+    assert credit_card_recognizers[0].supported_language == "zh"
