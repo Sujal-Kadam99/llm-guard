@@ -73,12 +73,29 @@ def _add_recognizers(
                 continue
 
             if isinstance(reuse, dict):
-                new_recognizer = copy.deepcopy(
-                    registry.get_recognizers(language=reuse["language"], entities=[reuse["name"]])[
-                        0
-                    ]
+                existing_recognizers = registry.get_recognizers(
+                    language=reuse["language"], entities=[reuse["name"]]
                 )
-                new_recognizer.supported_language = language
+                if existing_recognizers:
+                    new_recognizer = copy.deepcopy(existing_recognizers[0])
+                    new_recognizer.supported_language = language
+                elif reuse["name"] == "CREDIT_CARD":
+                    # The source-language recognizer is not in the registry
+                    # (e.g. a zh-only analyzer no longer loads English
+                    # recognizers), so construct it directly for the
+                    # target language instead of copying it.
+                    from presidio_analyzer.predefined_recognizers import (
+                        CreditCardRecognizer,
+                    )
+
+                    new_recognizer = CreditCardRecognizer(supported_language=language)
+                else:
+                    raise ValueError(
+                        f"Cannot reuse recognizer {reuse['name']!r} from language "
+                        f"{reuse['language']!r}: no such recognizer is registered. "
+                        f"Add {reuse['language']!r} to supported_languages or "
+                        "remove the reuse pattern."
+                    )
                 registry.add_recognizer(new_recognizer)
             else:
                 registry.add_recognizer(
